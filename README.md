@@ -1,15 +1,17 @@
 # BMF-Umsatzsteuerkurse als JSON
 
-Die API liefert die amtlichen EUR/USD-Monatskurse aus der CSV des Bundesministeriums der Finanzen. Darin steht, wie viele US-Dollar einem Euro entsprechen. Für einen USD-Betrag in EUR teilst du den Betrag durch den Kurs.
+Die API liefert die amtlichen Monatskurse aller im BMF-Datenportal veröffentlichten Währungen. Jeder Kurs gibt an, wie viele Einheiten der Zielwährung einem Euro entsprechen. Für einen Betrag in Euro teilst du den Fremdwährungsbetrag durch den Kurs.
 
 | Anfrage | Ergebnis |
 | --- | --- |
-| `GET https://kurse.thiemo.dev/v1/eur-usd/latest` | Zuletzt veröffentlichter Monatskurs |
-| `GET https://kurse.thiemo.dev/v1/eur-usd/2026-11` | Kurs für November 2026 |
+| `GET https://kurse.thiemo.dev/v1/rates/latest` | Alle Kurse des zuletzt veröffentlichten Monats |
+| `GET https://kurse.thiemo.dev/v1/rates/2026-11` | Alle Kurse für November 2026 |
+| `GET https://kurse.thiemo.dev/v1/eur-chf/2026-11` | CHF-Kurs für November 2026 |
+| `GET https://kurse.thiemo.dev/v1/eur-usd/latest` | USD-Kurs des zuletzt veröffentlichten Monats |
 
-Für die Buchhaltung empfiehlt sich die Abfrage mit dem konkreten Monat. Der Wert `rate` ist ein Dezimalstring und erhält die veröffentlichte Genauigkeit. Die Antwort enthält außerdem `month`, `base`, `quote`, `source`, `attribution` und `license`.
+Für die Buchhaltung empfiehlt sich die Abfrage mit dem konkreten Monat. Die Sammelabfrage liefert ein Objekt `rates` mit Währungskürzeln als Schlüsseln. Bei einer Einzelabfrage stehen stattdessen `quote` und `rate` in der Antwort. Alle Kurse sind Dezimalstrings mit der veröffentlichten Genauigkeit. Beide Antworten enthalten `month`, `base`, `source`, `attribution` und `license`.
 
-Ein gültiger Monat ohne verfügbaren USD-Kurs liefert `404 rate_unavailable`. Bei einer Störung der Quelle liefert die API `503`. Die Daten werden pro Jahr bis zu einer Stunde am Cloudflare-Standort zwischengespeichert.
+Die Zusammensetzung hängt vom Monat ab. Ein Monat oder eine Währung ohne Eintrag in der CSV liefert bei einer Einzelabfrage `404 rate_unavailable`. Die Sammelabfrage enthält die Einträge des gewählten Monats. Bei einer Störung der Quelle liefert die API `503`. Die Daten werden pro Jahr bis zu einer Stunde am Cloudflare-Standort zwischengespeichert.
 
 ## Limits
 
@@ -17,7 +19,7 @@ Die Cloudflare-WAF drosselt auf **eine Anfrage je IP in zehn Sekunden pro Cloudf
 
 Der Worker begrenzt zusätzlich auf ungefähr **drei Anfragen je IP und Minute** und insgesamt **30 Anfragen je Minute pro Cloudflare-Standort**. Seine `429`-Antwort enthält `Retry-After: 60`. Cloudflare aktualisiert die Zähler asynchron. [Cloudflare-Workers-Dokumentation](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
 
-Die Edge-Regeln liegen in der Zone `thiemo.dev` unter **Security rules**. Die Rate-Limiting-Regel **BMF rates: limit requests before the Worker** erfasst den Pfad `/v1/eur-usd/`. Die Custom Rules mit Präfix **BMF rates:** begrenzen die Regel auf den API-Host und blockieren dort Anfragen außerhalb der GET-API.
+Die Edge-Regeln liegen in der Zone `thiemo.dev` unter **Security rules**. Die Rate-Limiting-Regel **BMF rates: limit requests before the Worker** erfasst die Pfadpräfixe `/v1/rates/` und `/v1/eur-`. Die Custom Rules mit Präfix **BMF rates:** begrenzen die Regel auf den API-Host und blockieren dort Anfragen außerhalb der GET-API.
 
 ## Betrieb
 
@@ -33,4 +35,6 @@ Der letzte Befehl veröffentlicht den Worker auf der in `cloudflare.config.ts` k
 
 ## Datenquelle
 
-[Bundesministerium der Finanzen, Umsatzsteuer-Umrechnungskurse seit 2010](https://www.bundesfinanzministerium.de/Datenportal/Daten/offene-daten/steuern-zoelle/umsatzsteuer-umrechnungskurse/umsatzsteuer-umrechnungskurse.html), [Datenlizenz Deutschland – Namensnennung – Version 2.0](https://www.govdata.de/dl-de/by-2-0). Die API extrahiert den USD-Kurs und wandelt ihn von CSV in JSON um.
+[Bundesministerium der Finanzen, Umsatzsteuer-Umrechnungskurse seit 2010](https://www.bundesfinanzministerium.de/Datenportal/Daten/offene-daten/steuern-zoelle/umsatzsteuer-umrechnungskurse/umsatzsteuer-umrechnungskurse.html), [Datenlizenz Deutschland – Namensnennung – Version 2.0](https://www.govdata.de/dl-de/by-2-0). Die API wandelt die veröffentlichten Kurse von CSV in JSON um.
+
+Drei historische Schreibfehler in den CSV-Kürzeln werden korrigiert. Für Ungarn im Juli 2015 steht der Code `HUF` gemäß der [Bundesbank-Devisenkursstatistik](https://www.bundesbank.de/resource/blob/695964/b333671744e02ceecbcf44492f977c71/472B63F073F071307366337C94F8C870/2015-12-devisenkursstatistik-data.pdf#page=12). Für Südkorea im Februar 2021 und Dezember 2022 steht `KRW` gemäß den BMF-Gesamtübersichten für [2021](https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Steuerarten/Umsatzsteuer/Umsatzsteuer-Umrechnungskurse/2022-02-02-umsatzsteuer-umrechnungskurse-2021.pdf?__blob=publicationFile&v=2#page=4) und [2022](https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Steuerarten/Umsatzsteuer/Umsatzsteuer-Umrechnungskurse/2023-02-02-umsatzsteuer-umrechnungskurse-2022.pdf?__blob=publicationFile&v=2#page=4). Die Zahlenwerte stammen aus der CSV.
