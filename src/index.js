@@ -72,7 +72,8 @@ export function parseRates(bytes) {
     let rowCurrency;
     for (const [index, cell] of cells.slice(0, months.length).entries()) {
       if (!cell) continue;
-      const match = /^((?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d+)?)\s*([A-Z]{2,3})$/.exec(cell);
+      // A grouped amount needs its decimal comma, so a misprinted "1.085 USD" is rejected, not read as 1085.
+      const match = /^(\d{1,3}(?:\.\d{3})+,\d+|\d+(?:,\d+)?)\s*([A-Z]{2,3})$/.exec(cell);
       if (!match) throw new Error(`Invalid BMF rate for ${country}`);
 
       const [, amount, publishedCode] = match;

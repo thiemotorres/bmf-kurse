@@ -37,6 +37,7 @@ test("rejects reordered month columns, invalid currency codes and duplicate quot
   assert.throws(() => parseRates(encode(csv.replace("Januar", "Februar"))), /month columns/);
   assert.throws(() => parseRates(encode(csv.replace("1,1824 USD", "1,1824 CAD"))), /Inconsistent/);
   assert.throws(() => parseRates(encode(csv.replace("183,40 JPY", "183,40 USD"))), /Inconsistent/);
+  assert.throws(() => parseRates(encode(csv.replace("1,1824 USD", "1.182 USD"))), /Invalid/);
 });
 
 test("serves the requested month and the latest published month across a year change", async (t) => {
