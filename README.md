@@ -13,7 +13,11 @@ Ein gültiger Monat ohne verfügbaren USD-Kurs liefert `404 rate_unavailable`. B
 
 ## Limits
 
-Der öffentliche Worker erlaubt ungefähr **3 Anfragen je IP und Minute** und insgesamt **30 Anfragen je Minute pro Cloudflare-Standort**. Bei einer Drosselung antwortet er mit `429` und `Retry-After: 60`. Die Cloudflare-Zähler sind standortbezogen und werden asynchron aktualisiert. [Cloudflare-Dokumentation](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
+Die Cloudflare-WAF drosselt auf **eine Anfrage je IP in zehn Sekunden pro Cloudflare-Standort** und blockiert andere Pfade und Methoden auf dem API-Host. Drosselungen an der Edge liefern `429` vor dem Aufruf des Workers. [Cloudflare-WAF-Dokumentation](https://developers.cloudflare.com/waf/rate-limiting-rules/)
+
+Der Worker begrenzt zusätzlich auf ungefähr **drei Anfragen je IP und Minute** und insgesamt **30 Anfragen je Minute pro Cloudflare-Standort**. Seine `429`-Antwort enthält `Retry-After: 60`. Cloudflare aktualisiert die Zähler asynchron. [Cloudflare-Workers-Dokumentation](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
+
+Die Edge-Regeln liegen in der Zone `thiemo.dev` unter **Security rules**. Die Rate-Limiting-Regel **BMF rates: limit requests before the Worker** erfasst den Pfad `/v1/eur-usd/`. Die Custom Rules mit Präfix **BMF rates:** begrenzen die Regel auf den API-Host und blockieren dort Anfragen außerhalb der GET-API.
 
 ## Betrieb
 
