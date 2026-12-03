@@ -16,7 +16,7 @@ function error(status, code, extra) {
 }
 
 async function fetchBmf(url, maxBytes) {
-  const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(8000) });
+  const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(8000) });
   if (!response.ok || !response.body) {
     throw new Error(`BMF HTTP ${response.status}`);
   }
