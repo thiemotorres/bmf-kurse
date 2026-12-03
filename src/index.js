@@ -89,26 +89,18 @@ export function parseRates(bytes) {
   return months;
 }
 
-async function ratesForYear(year, origin, ctx) {
-  const cache = caches.default;
-  const key = new Request(`${origin}/__bmf-cache/v2/${year}`);
-  const cached = await cache.match(key);
-  if (cached) return cached.json();
-
+export async function loadYear(year) {
   const catalog = new TextDecoder().decode(await fetchBmf(portal, 512 * 1024));
   const filename = `uu-kurse-${year}-csv.csv`;
   const link = [...catalog.matchAll(/href="([^"]+\.csv(?:\?[^"]*)?)"/g)]
     .map(([, href]) => new URL(href.replaceAll("&amp;", "&"), portal))
     .find((url) => url.origin === portal.origin && url.pathname === datasetPath + filename);
   if (!link) return null;
-
-  const rates = parseRates(await fetchBmf(link, 64 * 1024));
-  const annual = { rates, source: link.href };
-  ctx.waitUntil(cache.put(key, Response.json(annual, {
-    headers: { "Cache-Control": "public, max-age=3600" },
-  })).catch((cause) => console.warn("BMF cache write failed", String(cause))));
-  return annual;
+  return { rates: parseRates(await fetchBmf(link, 64 * 1024)), source: link.href };
 }
+
+// Requests only read KV; the cron below is the only caller of the BMF portal.
+const ratesForYear = (year, env) => env.RATES.get(`year:${year}`, "json");
 
 function result(month, annual, quote) {
   const rates = annual?.rates[Number(month.slice(5)) - 1];
@@ -126,13 +118,11 @@ function result(month, annual, quote) {
 }
 
 export default {
-  async fetch(request, env, ctx) {
+  async fetch(request, env) {
     try {
       const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
       const { success: allowedIp } = await env.PER_IP.limit({ key: ip });
       if (!allowedIp) return error(429, "rate_limit_exceeded", { "Retry-After": "60" });
-      const { success: allowedLocation } = await env.PER_LOCATION.limit({ key: "all" });
-      if (!allowedLocation) return error(429, "rate_limit_exceeded", { "Retry-After": "60" });
 
       const url = new URL(request.url);
       const route = /^\/v1\/(?:rates|eur-([a-zA-Z]{3}))\/(latest|\d{4}-(?:0[1-9]|1[0-2]))$/.exec(url.pathname);
@@ -145,13 +135,13 @@ export default {
       if (period !== "latest") {
         const year = Number(period.slice(0, 4));
         if (year < firstYear || period >= currentMonth) return error(404, "rate_unavailable");
-        return result(period, await ratesForYear(year, url.origin, ctx), quote);
+        return result(period, await ratesForYear(year, env), quote);
       }
 
       const year = Number(currentMonth.slice(0, 4));
       for (const candidateYear of [year, year - 1]) {
         if (candidateYear === year && currentMonth.endsWith("-01")) continue;
-        const annual = await ratesForYear(candidateYear, url.origin, ctx);
+        const annual = await ratesForYear(candidateYear, env);
         const monthIndex = annual?.rates.findLastIndex((rates, index) =>
           Object.keys(rates).length > 0 &&
           `${candidateYear}-${String(index + 1).padStart(2, "0")}` < currentMonth);
@@ -164,5 +154,13 @@ export default {
       console.error("BMF API request failed", String(cause));
       return error(503, "temporarily_unavailable", { "Retry-After": "300" });
     }
+  },
+
+  // A failed fetch or parse throws before the put, so the last good year stays in KV.
+  async scheduled(controller, env) {
+    const [year, month] = berlinMonth.format(new Date()).split("-").map(Number);
+    const target = month === 1 ? year - 1 : year; // BMF publishes a month after it ends
+    const annual = await loadYear(target);
+    if (annual) await env.RATES.put(`year:${target}`, JSON.stringify(annual));
   },
 };

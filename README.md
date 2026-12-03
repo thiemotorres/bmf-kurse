@@ -11,13 +11,15 @@ Die API liefert die amtlichen Monatskurse aller im BMF-Datenportal veröffentlic
 
 Für die Buchhaltung empfiehlt sich die Abfrage mit dem konkreten Monat. Die Sammelabfrage liefert ein Objekt `rates` mit Währungskürzeln als Schlüsseln. Bei einer Einzelabfrage stehen stattdessen `quote` und `rate` in der Antwort. Alle Kurse sind Dezimalstrings mit der veröffentlichten Genauigkeit. Beide Antworten enthalten `month`, `base`, `source`, `attribution` und `license`.
 
-Die Zusammensetzung hängt vom Monat ab. Ein Monat oder eine Währung ohne Eintrag in der CSV liefert bei einer Einzelabfrage `404 rate_unavailable`. Die Sammelabfrage enthält die Einträge des gewählten Monats. Bei einer Störung der Quelle liefert die API `503`. Die Daten werden pro Jahr bis zu einer Stunde am Cloudflare-Standort zwischengespeichert.
+Die Zusammensetzung hängt vom Monat ab. Ein Monat ohne Einträge liefert `404 rate_unavailable`, ebenso eine Einzelabfrage für eine Währung, die in dem Monat fehlt. Die Sammelabfrage enthält die Einträge des gewählten Monats.
+
+Anfragen lesen die Kurse aus Workers KV und rufen das BMF nie selbst ab. Ein Cron Trigger lädt das Jahr des zuletzt abgeschlossenen Monats neu: vom 1. bis 7. eines Monats stündlich, danach einmal täglich. Schlägt der Abruf fehl oder ist die CSV nicht lesbar, bleibt der letzte gültige Stand erhalten. Korrekturen des BMF an älteren Jahren übernimmt der Cron nicht.
 
 ## Limits
 
 Die Cloudflare-WAF drosselt auf **eine Anfrage je IP in zehn Sekunden pro Cloudflare-Standort** und blockiert andere Pfade und Methoden auf dem API-Host. Drosselungen an der Edge liefern `429` vor dem Aufruf des Workers. [Cloudflare-WAF-Dokumentation](https://developers.cloudflare.com/waf/rate-limiting-rules/)
 
-Der Worker begrenzt zusätzlich auf ungefähr **drei Anfragen je IP und Minute** und insgesamt **30 Anfragen je Minute pro Cloudflare-Standort**. Seine `429`-Antwort enthält `Retry-After: 60`. Cloudflare aktualisiert die Zähler asynchron. [Cloudflare-Workers-Dokumentation](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
+Der Worker begrenzt zusätzlich auf ungefähr **drei Anfragen je IP und Minute**. Seine `429`-Antwort enthält `Retry-After: 60`. Cloudflare aktualisiert die Zähler asynchron. [Cloudflare-Workers-Dokumentation](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
 
 Die Edge-Regeln liegen in der Zone `thiemo.dev` unter **Security rules**. Die Rate-Limiting-Regel **BMF rates: limit requests before the Worker** erfasst die Pfadpräfixe `/v1/rates/` und `/v1/eur-`. Die Custom Rules mit Präfix **BMF rates:** begrenzen die Regel auf den API-Host und blockieren dort Anfragen außerhalb der GET-API.
 

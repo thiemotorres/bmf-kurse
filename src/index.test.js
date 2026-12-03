@@ -42,53 +42,55 @@ test("rejects reordered month columns, invalid currency codes and duplicate quot
 test("serves the requested month and the latest published month across a year change", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-01-31T23:10:00Z") });
   const catalog = '<a href="datensaetze/uu-kurse-2026-csv.csv?__blob=publicationFile&amp;v=17">CSV</a>';
-  const entries = new Map();
   t.mock.method(globalThis, "fetch", async (url) => new Response(
     url.pathname.endsWith(".csv") ? csv : catalog,
   ));
-  globalThis.caches = { default: {
-    match: async (request) => entries.get(request.url)?.clone(),
-    put: async (request, response) => entries.set(request.url, response),
-  } };
-  t.after(() => { delete globalThis.caches; });
+  const entries = new Map();
+  const env = {
+    PER_IP: { limit: async () => ({ success: true }) },
+    RATES: {
+      get: async (key) => JSON.parse(entries.get(key) ?? "null"),
+      put: async (key, value) => entries.set(key, value),
+    },
+  };
+  assert.equal((await worker.fetch(new Request("https://kurse.thiemo.dev/v1/eur-usd/latest"), env)).status, 404);
+  t.mock.timers.setTime(Date.parse("2027-01-15T10:00:00Z"));
+  await worker.scheduled({}, env);
+  t.mock.timers.setTime(Date.parse("2027-01-31T23:10:00Z"));
+  assert.deepEqual([...entries.keys()], ["year:2026"]);
+  t.mock.method(globalThis, "fetch", async () => { throw new Error("requests must not reach the BMF"); });
 
-  const allow = { limit: async () => ({ success: true }) };
-  const env = { PER_IP: allow, PER_LOCATION: allow };
-  const ctx = { waitUntil: (promise) => promise };
   const request = (period, path = "eur-usd") => new Request(`https://kurse.thiemo.dev/v1/${path}/${period}`);
-  const result = await worker.fetch(request("latest"), env, ctx);
+  const result = await worker.fetch(request("latest"), env);
   assert.equal(result.status, 200);
   const latest = await result.json();
   assert.equal(latest.month, "2026-02");
   assert.equal(latest.rate, "1.1824");
   assert.match(latest.source, /publicationFile&v=17$/);
 
-  const exact = await worker.fetch(request("2026-01"), env, ctx);
+  const exact = await worker.fetch(request("2026-01"), env);
   assert.equal((await exact.json()).rate, "1.1700");
   assert.equal(latest.quote, "USD");
-  const yen = await worker.fetch(request("2026-01", "eur-JPY"), env, ctx);
+  const yen = await worker.fetch(request("2026-01", "eur-JPY"), env);
   assert.equal((await yen.json()).rate, "183.40");
-  const bulk = await worker.fetch(request("2026-01", "rates"), env, ctx);
+  const bulk = await worker.fetch(request("2026-01", "rates"), env);
   assert.deepEqual((await bulk.json()).rates, { USD: "1.1700", JPY: "183.40", IDR: "19757.02" });
-  const bulkLatest = await worker.fetch(request("latest", "rates"), env, ctx);
+  const bulkLatest = await worker.fetch(request("latest", "rates"), env);
   assert.equal((await bulkLatest.json()).month, "2026-02");
-  assert.equal((await worker.fetch(request("latest", "eur-jpy"), env, ctx)).status, 404);
-  assert.equal((await worker.fetch(request("2026-03"), env, ctx)).status, 404);
-  assert.equal((await worker.fetch(request("2027-02"), env, ctx)).status, 404);
+  assert.equal((await worker.fetch(request("latest", "eur-jpy"), env)).status, 404);
+  assert.equal((await worker.fetch(request("2026-03"), env)).status, 404);
+  assert.equal((await worker.fetch(request("2027-02"), env)).status, 404);
 });
 
-test("applies both limits before serving rates", async () => {
-  const seen = [];
-  const limiter = (success) => ({ limit: async ({ key }) => { seen.push(key); return { success }; } });
+test("applies the per-IP limit before serving rates", async () => {
   const request = new Request("https://kurse.thiemo.dev/v1/eur-usd/latest", {
     headers: { "CF-Connecting-IP": "192.0.2.1" },
   });
-  const perIp = await worker.fetch(request, { PER_IP: limiter(false), PER_LOCATION: limiter(true) });
-  assert.equal(perIp.status, 429);
+  const seen = [];
+  const limited = await worker.fetch(request, {
+    PER_IP: { limit: async ({ key }) => { seen.push(key); return { success: false }; } },
+  });
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get("Retry-After"), "60");
   assert.deepEqual(seen, ["192.0.2.1"]);
-  seen.length = 0;
-  const perLocation = await worker.fetch(request, { PER_IP: limiter(true), PER_LOCATION: limiter(false) });
-  assert.equal(perLocation.status, 429);
-  assert.equal(perLocation.headers.get("Retry-After"), "60");
-  assert.deepEqual(seen, ["192.0.2.1", "all"]);
 });
