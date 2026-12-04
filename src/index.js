@@ -1,5 +1,5 @@
-const portal = new URL("https://www.bundesfinanzministerium.de/Datenportal/Daten/offene-daten/steuern-zoelle/umsatzsteuer-umrechnungskurse/umsatzsteuer-umrechnungskurse.html");
-const datasetPath = new URL("datensaetze/", portal).pathname;
+// The BMF data portal names these download links as the stable addresses for machine processing.
+const datasets = "https://www.bundesfinanzministerium.de/Datenportal/Daten/offene-daten/steuern-zoelle/umsatzsteuer-umrechnungskurse/datensaetze/";
 const firstYear = 2010;
 const berlinMonth = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Europe/Berlin",
@@ -15,8 +15,15 @@ function error(status, code, extra) {
   return Response.json({ error: code }, { status, headers: headers("no-store", extra) });
 }
 
+// Returns null while the BMF has not published the file yet.
 async function fetchBmf(url, maxBytes) {
-  const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(8000) });
+  const response = await fetch(url, {
+    redirect: "manual",
+    signal: AbortSignal.timeout(8000),
+    // Lets the BMF see who is asking and where to complain.
+    headers: { "User-Agent": "bmf-kurse (+https://github.com/thiemotorres/bmf-kurse)" },
+  });
+  if (response.status === 404) return null;
   if (!response.ok || !response.body) {
     throw new Error(`BMF HTTP ${response.status}`);
   }
@@ -90,14 +97,11 @@ export function parseRates(bytes) {
   return months;
 }
 
+// One request per run: the BMF robots.txt asks for 180 seconds between requests.
 export async function loadYear(year) {
-  const catalog = new TextDecoder().decode(await fetchBmf(portal, 512 * 1024));
-  const filename = `uu-kurse-${year}-csv.csv`;
-  const link = [...catalog.matchAll(/href="([^"]+\.csv(?:\?[^"]*)?)"/g)]
-    .map(([, href]) => new URL(href.replaceAll("&amp;", "&"), portal))
-    .find((url) => url.origin === portal.origin && url.pathname === datasetPath + filename);
-  if (!link) return null;
-  return { rates: parseRates(await fetchBmf(link, 64 * 1024)), source: link.href };
+  const source = `${datasets}uu-kurse-${year}-csv.csv?__blob=publicationFile`;
+  const bytes = await fetchBmf(source, 64 * 1024);
+  return bytes && { rates: parseRates(bytes), source };
 }
 
 // Requests only read KV; the cron below is the only caller of the BMF portal.
@@ -115,6 +119,9 @@ function result(month, annual, quote) {
     source: annual.source,
     attribution: "Bundesministerium der Finanzen (BMF)",
     license: "https://www.govdata.de/dl-de/by-2-0",
+    // dl-de/by-2-0 requires saying that the data was changed; the rest keeps anyone from taking this for the BMF.
+    notice: "Inoffizielle Aufbereitung, kein Angebot des BMF. Daten geändert: aus CSV in JSON umgewandelt, " +
+      "Zahlen in Punktschreibweise, drei historische Währungskürzel korrigiert. Ohne Gewähr, maßgeblich ist die Veröffentlichung des BMF.",
   }, { headers: headers("no-store") });
 }
 

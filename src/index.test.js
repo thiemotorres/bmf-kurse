@@ -42,10 +42,11 @@ test("rejects reordered month columns, invalid currency codes and duplicate quot
 
 test("serves the requested month and the latest published month across a year change", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-01-31T23:10:00Z") });
-  const catalog = '<a href="datensaetze/uu-kurse-2026-csv.csv?__blob=publicationFile&amp;v=17">CSV</a>';
-  t.mock.method(globalThis, "fetch", async (url) => new Response(
-    url.pathname.endsWith(".csv") ? csv : catalog,
-  ));
+  const fetched = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    fetched.push([url, init.headers["User-Agent"]]);
+    return new Response(csv);
+  });
   const entries = new Map();
   const env = {
     PER_IP: { limit: async () => ({ success: true }) },
@@ -59,6 +60,13 @@ test("serves the requested month and the latest published month across a year ch
   await worker.scheduled({}, env);
   t.mock.timers.setTime(Date.parse("2027-01-31T23:10:00Z"));
   assert.deepEqual([...entries.keys()], ["year:2026"]);
+  assert.equal(fetched.length, 1);
+  assert.match(fetched[0][0], /\/datensaetze\/uu-kurse-2026-csv\.csv\?__blob=publicationFile$/);
+  assert.match(fetched[0][1], /^bmf-kurse /);
+  t.mock.method(globalThis, "fetch", async () => new Response("", { status: 404 }));
+  t.mock.timers.setTime(Date.parse("2027-02-01T10:00:00Z"));
+  await worker.scheduled({}, env);
+  assert.deepEqual([...entries.keys()], ["year:2026"]);
   t.mock.method(globalThis, "fetch", async () => { throw new Error("requests must not reach the BMF"); });
 
   const request = (period, path = "eur-usd") => new Request(`https://kurse.thiemo.dev/v1/${path}/${period}`);
@@ -67,7 +75,8 @@ test("serves the requested month and the latest published month across a year ch
   const latest = await result.json();
   assert.equal(latest.month, "2026-02");
   assert.equal(latest.rate, "1.1824");
-  assert.match(latest.source, /publicationFile&v=17$/);
+  assert.equal(latest.source, fetched[0][0]);
+  assert.match(latest.notice, /kein Angebot des BMF.*Daten geändert/);
 
   const exact = await worker.fetch(request("2026-01"), env);
   assert.equal((await exact.json()).rate, "1.1700");
